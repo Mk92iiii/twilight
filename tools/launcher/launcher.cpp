@@ -415,15 +415,21 @@ static std::string RunCapture(std::wstring cmd) {
     CloseHandle(rd);
     return out;
 }
+// git.exe of Git for Windows: right after its installation it is not on the PATH of the processes already running
+static std::wstring GitCmd(const wchar_t *args) {
+    const wchar_t *cands[] = {L"C:\\Program Files\\Git\\cmd\\git.exe", L"C:\\Program Files (x86)\\Git\\cmd\\git.exe"};
+    for (auto c : cands) if (GetFileAttributesW(c) != INVALID_FILE_ATTRIBUTES) return L"\"" + std::wstring(c) + L"\" " + args;
+    return std::wstring(L"git ") + args;
+}
 static void CheckUpdate() {
     std::error_code ec;
     if (!fs::exists(g_root / ".git", ec)) { g_upd.state = -1; return; }
     g_upd.th = std::thread([] {
-        if (RunCapture(L"git fetch -q") == "\x01") { g_upd.state = -1; return; }
-        std::string n = RunCapture(L"git rev-list --count HEAD..@{u}");
+        if (RunCapture(GitCmd(L"fetch -q")) == "\x01") { g_upd.state = -1; return; }
+        std::string n = RunCapture(GitCmd(L"rev-list --count HEAD..@{u}"));
         int count = n == "\x01" ? 0 : atoi(n.c_str());
         if (count > 0) {
-            std::string log = RunCapture(L"git log --format=%s -n 4 HEAD..@{u}");
+            std::string log = RunCapture(GitCmd(L"log --format=%s -n 4 HEAD..@{u}"));
             size_t a = 0, b;
             while ((b = log.find('\n', a)) != std::string::npos) { g_upd.titles.push_back(log.substr(a, b - a)); a = b + 1; }
             g_upd.count = count;

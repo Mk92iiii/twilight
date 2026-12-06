@@ -9,27 +9,18 @@ du jeu, aucune clé, aucun exécutable du jeu. Usage personnel uniquement. Ne pa
 - Windows 10 ou 11 (64 bits) et une carte graphique compatible Vulkan
 - Ton dump du jeu de base en version 1.0.0 (.nsp) et ton fichier prod.keys, tirés de ta Switch
 - Environ 25 Go libres
-- Un compte GitHub gratuit (pour récupérer le projet et ses mises à jour)
+- Une connexion Internet (pour l'installation et les mises à jour)
 
 ## Installation (une seule fois)
 
-1. Ouvre PowerShell et installe Git et GitHub CLI :
-   ```
-   winget install -e --id Git.Git
-   winget install -e --id GitHub.cli
-   ```
-2. Ferme et rouvre PowerShell, connecte-toi à GitHub, puis récupère le projet :
-   ```
-   gh auth login
-   gh auth setup-git
-   cd $HOME\Documents
-   gh repo clone Mk92iiii/ssbu-recomp "SSBU RECOMP"
-   ```
-3. Dans le dossier `Documents\SSBU RECOMP`, double-clique sur **INSTALLER.cmd**. Il installe Python et le compilateur,
-   compile le launcher et l'ouvre.
-4. Dans le launcher, page **Installation** : choisis ton .nsp et ton prod.keys, puis lance l'installation. La première
+1. Télécharge **Installer-SSBU-Recomp.cmd** depuis la dernière release :
+   https://github.com/Mk92iiii/ssbu-recomp/releases/latest
+2. Double-clique dessus. Si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations
+   complémentaires » puis « Exécuter quand même ». Le script installe Git, Python et le compilateur. Il met le projet
+   dans `Documents\SSBU RECOMP`, compile le launcher et l'ouvre.
+3. Dans le launcher, page **Installation** : choisis ton .nsp et ton prod.keys, puis lance l'installation. La première
    fois, compte une à plusieurs heures (tout le jeu est recompilé sur ton PC).
-5. Page **Jouer** : bouton **Jouer**.
+4. Page **Jouer** : bouton **Jouer**.
 
 ## Mises à jour
 
