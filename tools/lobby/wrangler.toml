@@ -1,0 +1,9 @@
+# Twilight lobby (Cloudflare Worker). Deploy: npx wrangler deploy (database_id comes from: npx wrangler d1 create twilight-lobby)
+name = "twilight-lobby"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "twilight-lobby"
+database_id = "62178059-5234-481e-8e59-92230d1cda27"

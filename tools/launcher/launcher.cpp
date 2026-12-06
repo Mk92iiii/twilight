@@ -22,6 +22,9 @@
 #define _UNICODE
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <winhttp.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #include <dwmapi.h>
@@ -162,6 +165,9 @@ struct Settings {
     int font = 0;           // index in k_font_values (game font, sent as SSBU_GAME_FONT)
     int version = 0;        // 0: game 1.0.0 (work/build), 1: update 13.0.5 (v13/work/build)
     std::string room, nick; // online play: room server "host[:port]" (SSBU_ROOM) and player name (SSBU_NICK)
+    std::string room_name;  // name of the room this PC opens, shown in the public list
+    bool room_public = true;// announce the room this PC opens in the public list
+    std::string lobby;      // address of the public list of rooms (tools/lobby); empty = k_lobby_default
     std::vector<std::pair<std::string, bool>> mods;
 } g_set;
 
@@ -180,7 +186,9 @@ static void SaveSettings() {
     fprintf(f, "nsp=%s\nkeys=%s\nscale=%d\nfullscreen=%d\nvsync=%d\nfps=%d\ndebug_log=%d\nlang=%d\nfont=%d\nversion=%d\ncinema=%d\n", g_set.nsp.c_str(),
             g_set.keys.c_str(), g_set.scale, g_set.fullscreen, g_set.vsync, g_set.fps, g_set.debug_log, g_set.lang, g_set.font,
             g_set.version, g_set.cinema);
-    fprintf(f, "room=%s\nnick=%s\n", g_set.room.c_str(), g_set.nick.c_str());
+    fprintf(f, "room=%s\nnick=%s\nroom_name=%s\nroom_public=%d\n", g_set.room.c_str(), g_set.nick.c_str(),
+            g_set.room_name.c_str(), g_set.room_public);
+    if (!g_set.lobby.empty()) fprintf(f, "lobby=%s\n", g_set.lobby.c_str());
     for (auto &m : g_set.mods) fprintf(f, "mod.%s=%d\n", m.first.c_str(), m.second);
     fclose(f);
 }
@@ -207,10 +215,17 @@ static void LoadSettings() {
         else if (k == "version") g_set.version = std::clamp(atoi(v.c_str()), 0, 1);
         else if (k == "room") g_set.room = v;
         else if (k == "nick") g_set.nick = v;
+        else if (k == "room_name") g_set.room_name = v;
+        else if (k == "room_public") g_set.room_public = atoi(v.c_str()) != 0;
+        else if (k == "lobby") g_set.lobby = v;
         else if (k.rfind("mod.", 0) == 0) g_set.mods.push_back({k.substr(4), atoi(v.c_str()) != 0});
     }
     fclose(f);
 }
+
+// public list of rooms (tools/lobby/worker.js, a Cloudflare Worker)
+static const char *const k_lobby_default = "https://twilight-lobby.twillight-rooms.workers.dev";
+static std::string LobbyUrl() { return g_set.lobby.empty() ? k_lobby_default : g_set.lobby; }
 
 // ------------------------------------------------------------------------------------------------ build state
 // build of the chosen game version: 13.0.5 lives in v13/work/build (falls back to 1.0.0 when it is not built)
@@ -507,6 +522,12 @@ static bool StartRoom() {
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (log == INVALID_HANDLE_VALUE) return false;
     std::wstring cmd = L"py -3 -u \"" + (g_root / "tools" / "room_server.py").wstring() + L"\"";
+    if (g_set.room_public) {
+        std::string name = g_set.room_name.empty() ? (g_set.nick.empty() ? "Room" : "Room de " + g_set.nick) : g_set.room_name;
+        for (char &ch : name) if (ch == '"') ch = '\'';
+        cmd += L" --public \"" + Wide(name) + L"\" --version " + (g_set.version == 1 && V13Built() ? L"13.0.5" : L"1.0.0") +
+               L" --lobby \"" + Wide(LobbyUrl()) + L"\"";
+    }
     STARTUPINFOW si{sizeof si};
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = nullptr; si.hStdOutput = si.hStdError = log;
@@ -523,6 +544,136 @@ static bool StartRoom() {
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     return true;
+}
+// ---- public rooms: GET <lobby>/rooms (WinHTTP) and a TCP connect to each room for its ping, in a background thread
+struct PubRoom { std::string name, address, version; int players = 0, salons = 0, ping = -1; bool reachable = false; };
+struct Lobby {
+    std::mutex mu;
+    std::vector<PubRoom> rooms;
+    std::atomic<int> state{0};      // 0 never loaded, 1 loaded, -1 list unreachable
+    std::atomic<bool> busy{false};
+    double last = -100;
+} g_lobby;
+static std::string HttpGet(const std::string &url, bool *ok) {
+    *ok = false;
+    std::string out;
+    std::wstring wurl = Wide(url);
+    wchar_t host[256], path[2048];
+    URL_COMPONENTS uc{sizeof uc};
+    uc.lpszHostName = host; uc.dwHostNameLength = 256; uc.lpszUrlPath = path; uc.dwUrlPathLength = 2048;
+    if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) return out;
+    HINTERNET ses = WinHttpOpen(L"Twilight-launcher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!ses) return out;
+    WinHttpSetTimeouts(ses, 5000, 5000, 5000, 5000);
+    HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+    HINTERNET req = con ? WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                             uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+    if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(req, nullptr)) {
+        DWORD status = 0, sz = sizeof status;
+        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz,
+                            WINHTTP_NO_HEADER_INDEX);
+        char buf[4096]; DWORD n;
+        while (WinHttpReadData(req, buf, sizeof buf, &n) && n && out.size() < (1u << 20)) out.append(buf, n);
+        *ok = status == 200;
+    }
+    if (req) WinHttpCloseHandle(req);
+    if (con) WinHttpCloseHandle(con);
+    WinHttpCloseHandle(ses);
+    return out;
+}
+// the list is an array of flat objects: strings (with \" \\ \uXXXX escapes), numbers and booleans
+static std::vector<PubRoom> ParseRooms(const std::string &js) {
+    std::vector<PubRoom> out;
+    size_t i = 0, n = js.size();
+    auto ws = [&] { while (i < n && isspace((unsigned char)js[i])) i++; };
+    auto str = [&]() {
+        std::string v;
+        if (i >= n || js[i] != '"') return v;
+        for (i++; i < n && js[i] != '"'; i++) {
+            if (js[i] != '\\' || i + 1 >= n) { v += js[i]; continue; }
+            char e = js[++i];
+            if (e == 'u' && i + 4 < n) {
+                unsigned cp = (unsigned)strtoul(js.substr(i + 1, 4).c_str(), nullptr, 16); i += 4;
+                if (cp < 0x80) v += (char)cp;
+                else if (cp < 0x800) { v += (char)(0xC0 | cp >> 6); v += (char)(0x80 | (cp & 63)); }
+                else { v += (char)(0xE0 | cp >> 12); v += (char)(0x80 | (cp >> 6 & 63)); v += (char)(0x80 | (cp & 63)); }
+            } else v += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+        }
+        i++;
+        return v;
+    };
+    ws();
+    if (i >= n || js[i] != '[') return out;
+    i++;
+    while (i < n) {
+        ws();
+        if (i < n && js[i] == ',') { i++; continue; }
+        if (i >= n || js[i] != '{') break;
+        i++;
+        PubRoom r;
+        while (i < n) {
+            ws();
+            if (js[i] == ',') { i++; continue; }
+            if (js[i] == '}') { i++; break; }
+            std::string k = str();
+            ws(); if (i < n && js[i] == ':') i++; ws();
+            std::string v;
+            if (i < n && js[i] == '"') v = str();
+            else { size_t a = i; while (i < n && js[i] != ',' && js[i] != '}') i++; v = js.substr(a, i - a); while (!v.empty() && isspace((unsigned char)v.back())) v.pop_back(); }
+            if (k == "name") r.name = v;
+            else if (k == "address") r.address = v;
+            else if (k == "version") r.version = v;
+            else if (k == "players") r.players = atoi(v.c_str());
+            else if (k == "salons") r.salons = atoi(v.c_str());
+            else if (k == "reachable") r.reachable = v == "true";
+        }
+        if (!r.address.empty() && out.size() < 200) out.push_back(r);
+    }
+    return out;
+}
+// TCP connect time to "ip:port" or "[ipv6]:port", -1 when it does not answer within 1.5 s
+static int TcpPing(const std::string &address) {
+    static bool wsa = [] { WSADATA d; return WSAStartup(MAKEWORD(2, 2), &d) == 0; }();
+    if (!wsa) return -1;
+    std::string host = address, port = "41414";
+    size_t c = address.rfind(':');
+    if (!address.empty() && address[0] == '[') { size_t e = address.find(']'); host = address.substr(1, e - 1); if (e + 1 < address.size()) port = address.substr(e + 2); }
+    else if (c != std::string::npos) { host = address.substr(0, c); port = address.substr(c + 1); }
+    addrinfo hints{}, *ai = nullptr;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &ai) || !ai) return -1;
+    SOCKET sk = socket(ai->ai_family, SOCK_STREAM, IPPROTO_TCP);
+    int ms = -1;
+    if (sk != INVALID_SOCKET) {
+        u_long nb = 1; ioctlsocket(sk, FIONBIO, &nb);
+        auto t0 = std::chrono::steady_clock::now();
+        connect(sk, ai->ai_addr, (int)ai->ai_addrlen);
+        fd_set w, e; FD_ZERO(&w); FD_ZERO(&e); FD_SET(sk, &w); FD_SET(sk, &e);
+        timeval tv{1, 500000};
+        if (select(0, nullptr, &w, &e, &tv) == 1 && FD_ISSET(sk, &w))
+            ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        closesocket(sk);
+    }
+    freeaddrinfo(ai);
+    return ms;
+}
+static void RefreshLobby() {
+    if (g_lobby.busy.exchange(true)) return;
+    g_lobby.last = ImGui::GetTime();
+    std::string url = LobbyUrl();
+    std::thread([url] {
+        bool ok = false;
+        std::string js = HttpGet(url + "/rooms", &ok);
+        std::vector<PubRoom> rooms = ok ? ParseRooms(js) : std::vector<PubRoom>();
+        for (auto &r : rooms) r.ping = r.reachable ? TcpPing(r.address) : -1;
+        {
+            std::lock_guard<std::mutex> g(g_lobby.mu);
+            if (ok) g_lobby.rooms = rooms;
+        }
+        g_lobby.state = ok ? 1 : -1;
+        g_lobby.busy = false;
+    }).detach();
 }
 static bool GameRunning() {
     if (g_game && WaitForSingleObject(g_game, 0) == WAIT_OBJECT_0) { CloseHandle(g_game); g_game = nullptr; }
@@ -560,6 +711,9 @@ static void LaunchGame() { g_sim_play = ImGui::GetTime(); }
 struct Update { std::atomic<int> state{-1}; int count = 0; std::vector<std::string> titles; bool failed = false, after = false; } g_upd;
 static void CheckUpdate() {}
 static void StartUpdate() {}
+struct PubRoom { std::string name, address, version; int players = 0, salons = 0, ping = -1; bool reachable = false; };
+struct Lobby { std::mutex mu; std::vector<PubRoom> rooms; std::atomic<int> state{-1}; std::atomic<bool> busy{false}; double last = -100; } g_lobby;
+static void RefreshLobby() { g_lobby.last = ImGui::GetTime(); }
 static bool g_sim_room;  // test build: the room button only toggles this
 static bool RoomRunning() { return g_sim_room; }
 static bool StartRoom() { return g_sim_room = true; }
@@ -1271,6 +1425,19 @@ static void PageOnline() {
     TextField("##nick", "Player", &g_set.nick, px(240));
     Separator();
     bool hosting = RoomRunning();
+    const char *my_version = g_set.version == 1 && V13Built() ? "13.0.5" : "1.0.0";
+    RowLabel("Room publique", hosting ? "Change en fermant la room" : "La room de ce PC apparaît dans la liste des rooms publiques", 28.f);
+    if (hosting) ImGui::BeginDisabled();
+    if (Toggle("##pub", &g_set.room_public, "Publique", "Privée")) SaveSettings();
+    if (hosting) ImGui::EndDisabled();
+    Separator();
+    if (g_set.room_public) {
+        RowLabel("Nom de la room", "Ce que les autres voient dans la liste");
+        if (hosting) ImGui::BeginDisabled();
+        TextField("##roomname", g_set.nick.empty() ? "Room" : ("Room de " + g_set.nick).c_str(), &g_set.room_name, px(240));
+        if (hosting) ImGui::EndDisabled();
+        Separator();
+    }
     RowLabel("Héberger la room", hosting ? "Room ouverte sur ce PC, port 41414 (TCP)"
                                          : "Ce PC sert de point de rendez-vous, il faut Python (py -3)");
     if (hosting) { if (GhostButton("##roomstop", "Fermer la room", ImVec2(px(168), px(40)))) StopRoom(); }
@@ -1291,6 +1458,42 @@ static void PageOnline() {
         ImGui::PopFont();
         CardEnd();
     }
+    // public rooms, refreshed every 15 s while this page is open
+    if (ImGui::GetTime() - g_lobby.last > 15.0) RefreshLobby();
+    {
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        ImVec2 p0 = ImGui::GetCursorScreenPos();
+        float W = ImGui::GetContentRegionAvail().x;
+        TextAt(dl, F_SEMI, ImVec2(p0.x, p0.y + px(10)), U(C_TEXT), "Rooms publiques");
+        ImGui::SetCursorScreenPos(ImVec2(p0.x + W - px(120), p0.y));
+        if (GhostButton("##lobbyrefresh", g_lobby.busy ? "…" : "Actualiser", ImVec2(px(120), px(40)))) RefreshLobby();
+        ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + px(52)));
+        std::vector<PubRoom> rooms;
+        { std::lock_guard<std::mutex> g(g_lobby.mu); rooms = g_lobby.rooms; }
+        if (g_lobby.state == -1 && rooms.empty()) Note("Liste des rooms injoignable pour le moment");
+        else if (rooms.empty()) Note(g_lobby.state == 0 ? "Chargement…" : "Aucune room publique ouverte pour le moment");
+        int idx = 0;
+        for (auto &r : rooms) {
+            ImGui::PushID(idx++);
+            ImVec2 q = ImGui::GetCursorScreenPos();
+            float rh = px(56);
+            bool same = r.version == my_version, chosen = g_set.room == r.address;
+            TextAt(dl, F_BODY, ImVec2(q.x, q.y + px(8)), U(same ? C_TEXT : C_MUTED), FitTail(F_BODY, r.name, W - px(360)).c_str());
+            char meta[160], ping[32];
+            if (r.ping >= 0) snprintf(ping, sizeof ping, "%d ms", r.ping); else snprintf(ping, sizeof ping, "—");
+            snprintf(meta, sizeof meta, "%s · %d joueur%s · %d salon%s · %s%s", r.version.c_str(), r.players, r.players > 1 ? "s" : "",
+                     r.salons, r.salons > 1 ? "s" : "", ping, r.reachable ? "" : " · port fermé chez l'hôte");
+            TextAt(dl, F_MONO_S, ImVec2(q.x, q.y + px(8) + F_BODY->FontSize + px(6)), U(C_MUTED), meta);
+            ImGui::SetCursorScreenPos(ImVec2(q.x + W - px(168), q.y + (rh - px(40)) * 0.5f));
+            const char *label = chosen ? "Choisie" : !same ? "Autre version" : !r.reachable ? "Injoignable" : "Rejoindre";
+            if (PrimaryButton("##join", label, ImVec2(px(168), px(40)), same && r.reachable && !chosen)) { g_set.room = r.address; SaveSettings(); }
+            dl->AddLine(ImVec2(q.x, q.y + rh + px(4)), ImVec2(q.x + W, q.y + rh + px(4)), U(C_LINE), 1.f);
+            ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + rh + px(12)));
+            ImGui::PopID();
+        }
+        ImGui::Dummy(ImVec2(0, px(4)));
+    }
+    Note("Rejoindre choisit la room ; lance ensuite le jeu (page Jouer) puis Smash > Jeu local.");
     Note("Dans le jeu : Smash > Jeu local. L'hôte crée un salon, les autres le rejoignent dans la liste des salons.");
     Note("Chaque joueur utilise sa propre copie du jeu. Pour une room sur Internet : un VPN comme Tailscale, ou le port 41414 TCP ouvert sur la box de l'hôte.");
 }
@@ -1748,7 +1951,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
         g_ctx->ClearRenderTargetView(g_rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        if (!shot.empty() && ++frame >= 90 && (g_upd.state != 0 || frame >= 900)) { SavePng(shot.c_str()); done = true; }  // shot: after the update check
+        if (!shot.empty() && ++frame >= 90 && ((g_upd.state != 0 && (g_page != 5 || (g_lobby.state != 0 && !g_lobby.busy))) || frame >= 900)) { SavePng(shot.c_str()); done = true; }  // shot: after the update check
         g_swap->Present(1, 0);
     }
     if (g_demo) g_job.running = false;

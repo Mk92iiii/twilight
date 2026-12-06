@@ -9,7 +9,7 @@
  * Without SSBU_ROOM the services still work but no other player can be found.
  *
  * Room protocol: frames of u32 length (type byte + payload), u8 type, payload. Little-endian.
- *   client -> room: 1 HELLO(u32 version, char nick[33])  2 SCAN(u64 local communication id, 0 = any)
+ *   client -> room: 1 HELLO(u32 version, char nick[33], u32 game build: 0 = 1.0.0, 13 = 13.0.5)  2 SCAN(u64 local communication id, 0 = any)
  *                   3 CREATE(NetworkInfo)  4 UPDATE(NetworkInfo)  5 DESTROY  6 CONNECT(u32 host ip, char nick[33], u16 ver)
  *                   7 DISCONNECT  8 DATA(u32 src ip, u16 src port, u32 dst ip, u16 dst port, u8 proto, bytes)  9 REJECT(u32 ip)
  *   room -> client: 1 WELCOME(u32 ip, u32 mask, u8 mac[6])  2 SCAN_RESULT(u32 n, n x NetworkInfo)  3 NETINFO(NetworkInfo)
@@ -133,7 +133,7 @@ static void room_connect(void) {
     freeaddrinfo(ai);
     int one = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
     g_room = s;
-    uint8_t hello[4 + 33]; uint32_t v = ROOM_VERSION; memcpy(hello, &v, 4); memcpy(hello + 4, g_nick, 33);
+    uint8_t hello[4 + 33 + 4]; uint32_t v = ROOM_VERSION, gv = GAMEVER; memcpy(hello, &v, 4); memcpy(hello + 4, g_nick, 33); memcpy(hello + 37, &gv, 4);
     room_send(1, hello, sizeof hello, NULL, 0);
     /* wait for the address before going on (the game asks for it right after) */
     CreateThread(NULL, 0, room_thread, NULL, 0, NULL);

@@ -37,3 +37,6 @@ tools/vp9/
 PASSATION.md
 PLAN.md
 .graphifyignore
+
+# Cloudflare wrangler cache (account info)
+.wrangler/

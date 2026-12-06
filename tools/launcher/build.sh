@@ -10,5 +10,5 @@ for f in $IM/imgui.cpp $IM/imgui_draw.cpp $IM/imgui_tables.cpp $IM/imgui_widgets
 done
 clang++ -std=c++17 -O2 -Wall -Wno-unused-function -I$IM -I$IM/backends -c launcher.cpp -o obj/launcher.o || exit 1
 clang++ -static -mwindows -municode obj/*.o -o ../../Launcher.exe \
-  -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lole32 -lshell32 -luuid -limm32 -lgdi32 -luser32 || exit 1
+  -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lwinhttp -lws2_32 -lole32 -lshell32 -luuid -limm32 -lgdi32 -luser32 || exit 1
 echo "built Launcher.exe"

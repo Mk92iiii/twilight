@@ -1,11 +1,15 @@
 """room_server - the meeting point for "Jeu local" over the Internet (no Nintendo server involved).
 
-Usage: py -3 room_server.py [port]          (default port 41414, TCP)
+Usage: py -3 room_server.py [port] [--public NAME] [--version 1.0.0|13.0.5] [--lobby URL] [--no-upnp]
+                                            (default port 41414, TCP)
 Each player starts the game with SSBU_ROOM=<address of this server>:<port> (and SSBU_NICK=<name>). The server gives
 every player a virtual address 169.254.11.N, keeps the list of open salons (local wireless networks) and relays the
-game's packets between players. The player who runs the server opens that TCP port on their router (or uses a VPN
-such as Tailscale/ZeroTier/Radmin VPN, in which case nothing needs opening). Protocol: see runtime/net.c."""
-import asyncio, struct, sys
+game's packets between players. A player only sees the salons of players on the same game version.
+The player who runs the server opens that TCP port on their router (or uses a VPN such as Tailscale/ZeroTier/Radmin
+VPN, in which case nothing needs opening). With --public NAME the room is announced every 30 s in the public list of
+rooms (tools/lobby, read by the launcher) and the port is opened on the router with UPnP when the router allows it.
+Protocol: see runtime/net.c."""
+import argparse, asyncio, json, re, socket, struct, sys, urllib.parse, urllib.request
 
 NETINFO = 0x480
 NI_LDN = 0x50
@@ -24,6 +28,8 @@ def ip_str(ip):
 class Client:
     def __init__(self, writer):
         self.w, self.ip, self.nick, self.net = writer, 0, "?", None   # net: the Network this client is in
+        self.gv = None        # game build (0 = 1.0.0, 13 = 13.0.5); None for an older client that does not say it
+        self.hello = False    # False for a bare TCP check (the lobby testing that the port is open)
 
     def send(self, t, payload=b""):
         try:
@@ -46,6 +52,11 @@ class Network:
 
 
 clients, networks = {}, {}   # ip -> Client, host Client -> Network
+
+
+def same_game(a, b):
+    """True when two players can see each other's salons (same game build, or a client too old to tell)."""
+    return a.gv is None or b.gv is None or a.gv == b.gv
 
 
 def free_ip():
@@ -80,13 +91,15 @@ def leave(c, reason_for_others):
 def handle(c, t, p):
     if t == 1:                                          # HELLO
         c.nick = p[4:37].split(b"\0")[0].decode("utf-8", "replace") or "?"
+        c.gv = struct.unpack_from("<I", p, 37)[0] if len(p) >= 41 else None
+        c.hello = True
         c.ip = free_ip()
         clients[c.ip] = c
         c.send(1, struct.pack("<II", c.ip, 0xFFFFFF00) + bytes([2, 0, 0, 0, 11, c.ip & 255]))
         print(f"{c.nick} arrive ({ip_str(c.ip)})")
     elif t == 2:                                        # SCAN
         want = struct.unpack_from("<Q", p, 0)[0] if len(p) >= 8 else 0
-        found = [n.info for n in networks.values() if not want or n.lcid() == want]
+        found = [n.info for n in networks.values() if (not want or n.lcid() == want) and same_game(n.host, c)]
         c.send(2, struct.pack("<I", len(found)) + b"".join(bytes(i) for i in found))
     elif t == 3 and len(p) >= NETINFO:                  # CREATE
         leave(c, REASON_DESTROYED_BY_USER)
@@ -112,7 +125,8 @@ def handle(c, t, p):
         nick = p[4:37].split(b"\0")[0]
         ver = struct.unpack_from("<H", p, 37)[0]
         net = next((n for n in networks.values() if n.host.ip == host_ip), None)
-        if not net or net.info[ACCEPT_POLICY] == 1 or len(net.members) >= max(1, net.info[NODE_MAX]):
+        if (not net or not same_game(net.host, c) or net.info[ACCEPT_POLICY] == 1
+                or len(net.members) >= max(1, net.info[NODE_MAX])):
             c.send(4, struct.pack("<I", 1))
             print(f"{c.nick} ne peut pas rejoindre {ip_str(host_ip)}")
             return
@@ -172,16 +186,116 @@ async def serve(reader, writer):
         leave(c, REASON_DESTROYED_BY_SYSTEM if c.net and c.net.host is c else REASON_DISCONNECTED_BY_USER)
         if clients.get(c.ip) is c:
             del clients[c.ip]
-        print(f"{c.nick} part")
+        if c.hello:
+            print(f"{c.nick} part")
         writer.close()
 
 
+# ---------------------------------------------------------------- UPnP: open the port on the router
+def upnp(port, add=True):
+    """Ask the router (Internet Gateway Device) to forward TCP <port> to this PC. Returns True when it accepted."""
+    try:
+        ssdp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        ssdp.settimeout(2)
+        ssdp.sendto(("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
+                     "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n").encode(), ("239.255.255.250", 1900))
+        loc = None
+        while not loc:
+            data = ssdp.recv(4096).decode("latin-1")
+            m = re.search(r"(?im)^location:\s*(\S+)", data)
+            loc = m and m.group(1)
+        desc = urllib.request.urlopen(loc, timeout=3).read().decode("utf-8", "replace")
+        for st in ("WANIPConnection", "WANPPPConnection"):
+            m = re.search(r"<serviceType>(urn:schemas-upnp-org:service:" + st + r":\d)</serviceType>.*?<controlURL>([^<]+)</controlURL>",
+                          desc, re.S)
+            if m:
+                break
+        else:
+            return False
+        stype, ctrl = m.group(1), urllib.parse.urljoin(loc, m.group(2))
+        host = urllib.parse.urlparse(loc).hostname
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.connect((host, 1900))
+        me = probe.getsockname()[0]
+        probe.close()
+        if add:
+            action, args = "AddPortMapping", (f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{port}</NewExternalPort>"
+                f"<NewProtocol>TCP</NewProtocol><NewInternalPort>{port}</NewInternalPort><NewInternalClient>{me}</NewInternalClient>"
+                f"<NewEnabled>1</NewEnabled><NewPortMappingDescription>Twilight room</NewPortMappingDescription>"
+                f"<NewLeaseDuration>0</NewLeaseDuration>")
+        else:
+            action, args = "DeletePortMapping", (f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{port}</NewExternalPort>"
+                                                  f"<NewProtocol>TCP</NewProtocol>")
+        body = (f'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+                f's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{stype}">{args}'
+                f"</u:{action}></s:Body></s:Envelope>")
+        req = urllib.request.Request(ctrl, body.encode(), {"Content-Type": 'text/xml; charset="utf-8"',
+                                                           "SOAPAction": f'"{stype}#{action}"'})
+        urllib.request.urlopen(req, timeout=3).read()
+        return True
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- public list of rooms
+def lobby_post(lobby, path, body):
+    req = urllib.request.Request(lobby.rstrip("/") + path, json.dumps(body).encode(),
+                                 {"Content-Type": "application/json", "User-Agent": "twilight-room"})
+    return json.loads(urllib.request.urlopen(req, timeout=10).read() or b"{}")
+
+
+async def announce(args):
+    loop = asyncio.get_running_loop()
+    said = None
+    first = True
+    while True:
+        body = {"name": args.public, "port": args.port, "version": args.version, "recheck": first,
+                "players": sum(1 for c in clients.values() if c.hello), "salons": len(networks)}
+        try:
+            r = await loop.run_in_executor(None, lobby_post, args.lobby, "/announce", body)
+            state = "ok" if r.get("reachable") else "closed"
+        except Exception:
+            state = "offline"
+        if state != said:
+            print({"ok": "room publique : joignable depuis Internet",
+                   "closed": f"room publique : port {args.port} TCP fermé, les autres ne pourront pas entrer "
+                             f"(ouvre-le sur ta box, ou utilisez un VPN)",
+                   "offline": "liste des rooms injoignable, nouvel essai dans 30 s"}[state])
+            said = state
+        first = False
+        await asyncio.sleep(30)
+
+
+DEFAULT_LOBBY = "https://twilight-lobby.twillight-rooms.workers.dev"
+
+
 async def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 41414
-    srv = await asyncio.start_server(serve, "0.0.0.0", port)
-    print(f"room ouverte sur le port {port} (Ctrl+C pour fermer)")
-    async with srv:
-        await srv.serve_forever()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("port", nargs="?", type=int, default=41414)
+    ap.add_argument("--public", metavar="NAME", help="announce this room in the public list")
+    ap.add_argument("--version", default="1.0.0", choices=["1.0.0", "13.0.5"], help="game version shown in the list")
+    ap.add_argument("--lobby", default=DEFAULT_LOBBY, help="address of the public list of rooms")
+    ap.add_argument("--no-upnp", action="store_true", help="do not ask the router to open the port")
+    args = ap.parse_args()
+    srv = await asyncio.start_server(serve, "0.0.0.0", args.port)
+    print(f"room ouverte sur le port {args.port} (Ctrl+C pour fermer)")
+    mapped = False
+    if args.public:
+        if not args.no_upnp:
+            mapped = await asyncio.get_running_loop().run_in_executor(None, upnp, args.port)
+            print("box : port ouvert automatiquement (UPnP)" if mapped else "box : ouverture automatique du port impossible (UPnP)")
+        asyncio.get_running_loop().create_task(announce(args))
+    try:
+        async with srv:
+            await srv.serve_forever()
+    finally:
+        if args.public:
+            try:
+                lobby_post(args.lobby, "/remove", {"port": args.port})
+            except Exception:
+                pass
+        if mapped:
+            upnp(args.port, add=False)
 
 
 if __name__ == "__main__":
