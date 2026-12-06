@@ -5,3 +5,4 @@ zstandard
 numpy
 fonttools
 unicorn
+truststore

@@ -238,10 +238,41 @@ def upnp(port, add=True):
 
 
 # ---------------------------------------------------------------- public list of rooms
+def tls_context():
+    """Certificates checked by Windows itself (truststore), like a browser. Python's own check can pick an old,
+    expired chain for Let's Encrypt certificates and then refuses the list ("certificate has expired")."""
+    import ssl
+    try:
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:
+        return ssl.create_default_context()
+
+
+TLS = None
+LOBBY_HOSTS = set()
+_getaddrinfo = socket.getaddrinfo
+
+
+def _ipv4_for_lobby(host, *a, **k):
+    """The list records the address the announce comes from, and the game joins rooms over IPv4 only: talk to the
+    list over IPv4 so the room is listed with the host's IPv4 address (the one a router port forward opens)."""
+    r = _getaddrinfo(host, *a, **k)
+    if host in LOBBY_HOSTS:
+        r = [x for x in r if x[0] == socket.AF_INET] or r
+    return r
+
+
+socket.getaddrinfo = _ipv4_for_lobby
+
+
 def lobby_post(lobby, path, body):
+    global TLS
+    TLS = TLS or tls_context()
+    LOBBY_HOSTS.add(urllib.parse.urlparse(lobby).hostname)
     req = urllib.request.Request(lobby.rstrip("/") + path, json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "User-Agent": "twilight-room"})
-    return json.loads(urllib.request.urlopen(req, timeout=10).read() or b"{}")
+    return json.loads(urllib.request.urlopen(req, timeout=10, context=TLS).read() or b"{}")
 
 
 async def announce(args):
