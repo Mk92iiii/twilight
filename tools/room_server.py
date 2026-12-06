@@ -302,6 +302,10 @@ DEFAULT_LOBBY = "https://twilight-lobby.twillight-rooms.workers.dev"
 
 
 async def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")   # the launcher shows work/room.log as UTF-8
+    except Exception:
+        pass
     ap = argparse.ArgumentParser()
     ap.add_argument("port", nargs="?", type=int, default=41414)
     ap.add_argument("--public", metavar="NAME", help="announce this room in the public list")
