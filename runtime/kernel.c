@@ -32,7 +32,7 @@ void kpanic(const char *fmt, ...) {
     va_end(ap);
     static int dumping; if (!dumping) { dumping = 1; nvn_dump_stats(); gpu_dump_stats(); }
     char box[1300]; snprintf(box, sizeof box, "%s\n\n(details in ssbu.log next to ssbu.exe)", msg);
-    if (!getenv("SSBU_NOBOX")) MessageBoxA(NULL, box, "SSBU recomp - stopped", MB_OK | MB_ICONERROR);
+    if (!getenv("SSBU_NOBOX")) MessageBoxA(NULL, box, "Twilight - stopped", MB_OK | MB_ICONERROR);
     ExitProcess(1);
 }
 

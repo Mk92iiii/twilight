@@ -1154,7 +1154,7 @@ static int vk_init(void) {
 #define LOADG(n) n = (PFN_##n)vkGetInstanceProcAddr(NULL, #n);
     VK_GLOBAL_FUNCS(LOADG)
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "ssbu-recomp"; app.apiVersion = VK_API_VERSION_1_3;
+    app.pApplicationName = "twilight"; app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;
     if (vkCreateInstance(&ici, NULL, &g_inst) != VK_SUCCESS) { klog("vk: no Vulkan 1.3 instance"); return 0; }

@@ -1,6 +1,6 @@
-# SSBU Recomp
+# Twilight
 
-Recompilation PC de Super Smash Bros. Ultimate pour Windows. Le jeu est reconstruit sur ton PC à partir de **ta propre
+Recompilation PC native de Super Smash Bros. Ultimate pour Windows, sans émulateur. Le jeu est reconstruit sur ton PC à partir de **ta propre
 copie** du jeu (.nsp) et de **tes propres clés** (prod.keys). Ce dépôt ne contient que le code du projet : aucun fichier
 du jeu, aucune clé, aucun exécutable du jeu. Usage personnel uniquement. Ne partage jamais ton build, tes clés ni ton dump.
 
@@ -13,11 +13,11 @@ du jeu, aucune clé, aucun exécutable du jeu. Usage personnel uniquement. Ne pa
 
 ## Installation (une seule fois)
 
-1. Télécharge **Installer-SSBU-Recomp.cmd** depuis la dernière release :
-   https://github.com/Mk92iiii/ssbu-recomp/releases/latest
+1. Télécharge **Installer-Twilight.cmd** depuis la dernière release :
+   https://github.com/Mk92iiii/twilight/releases/latest
 2. Double-clique dessus. Si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations
    complémentaires » puis « Exécuter quand même ». Le script installe Git, Python et le compilateur. Il met le projet
-   dans `Documents\SSBU RECOMP`, compile le launcher et l'ouvre.
+   dans `Documents\Twilight`, compile le launcher et l'ouvre.
 3. Dans le launcher, page **Installation** : choisis ton .nsp et ton prod.keys, puis lance l'installation. La première
    fois, compte une à plusieurs heures (tout le jeu est recompilé sur ton PC).
 4. Page **Jouer** : bouton **Jouer**.

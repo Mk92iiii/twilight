@@ -1397,7 +1397,7 @@ static void Frame() {
     TextAt(dl, F_MONO_S, ImVec2(pad, y), U(C_ACC), "Version test · macOS");
 #endif
     y += F_MONO_S->FontSize + px(4);
-    TextAt(dl, F_BRAND, ImVec2(pad, y), U(C_TEXT), "SSBU Recomp");
+    TextAt(dl, F_BRAND, ImVec2(pad, y), U(C_TEXT), "Twilight");
     y += F_BRAND->FontSize + px(28);
     static const char *NUM[7] = {"01", "02", "03", "04", "05", "06", "07"};
     static const char *NAV[7] = {"Jouer", "Installation", "Graphismes", "Contrôles", "Mods", "En ligne", "Journal"};
@@ -1701,7 +1701,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(mon, &mi);
     int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2, y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2;
-    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"SSBU Recomp", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, x, y, w,
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"Twilight", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, x, y, w,
                              h, nullptr, nullptr, inst, nullptr);
     BOOL dark = TRUE;
     DwmSetWindowAttribute(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
@@ -1710,7 +1710,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     MARGINS mg{0, 0, 0, 1};
     DwmExtendFrameIntoClientArea(g_hwnd, &mg);
     SetWindowPos(g_hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
-    if (!CreateDevice(g_hwnd)) { MessageBoxW(nullptr, L"Direct3D 11 indisponible.", L"SSBU Recomp", MB_ICONERROR); return 1; }
+    if (!CreateDevice(g_hwnd)) { MessageBoxW(nullptr, L"Direct3D 11 indisponible.", L"Twilight", MB_ICONERROR); return 1; }
     ShowWindow(g_hwnd, shot.empty() ? SW_SHOWDEFAULT : SW_SHOWNOACTIVATE);
     UpdateWindow(g_hwnd);
 

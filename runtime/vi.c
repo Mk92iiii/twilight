@@ -82,7 +82,7 @@ static DWORD WINAPI window_thread(LPVOID p) {
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     RegisterClassA(&wc);
     RECT rc = {0, 0, 1280, 720}; AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    g_wnd = CreateWindowA("ssbu_recomp", "SSBU recomp", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    g_wnd = CreateWindowA("ssbu_recomp", "Twilight", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                           rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, wc.hInstance, NULL);
     klog("vi: host window created");
     { const char *e = getenv("SSBU_FULLSCREEN"); if (e && *e == '1') set_fullscreen(g_wnd, 1); }
@@ -91,7 +91,7 @@ static DWORD WINAPI window_thread(LPVOID p) {
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
         if (msg.message == WM_TIMER) {
             LONG f = g_frames; char t[96];
-            snprintf(t, sizeof t, "SSBU recomp - %ld fps - %ld frames presented", f - last, f); last = f;
+            snprintf(t, sizeof t, "Twilight - %ld fps - %ld frames presented", f - last, f); last = f;
             SetWindowTextA(g_wnd, t);
         }
         TranslateMessage(&msg); DispatchMessageA(&msg);
