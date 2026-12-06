@@ -1748,7 +1748,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
         g_ctx->ClearRenderTargetView(g_rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        if (!shot.empty() && ++frame == 90) { SavePng(shot.c_str()); done = true; }
+        if (!shot.empty() && ++frame >= 90 && (g_upd.state != 0 || frame >= 900)) { SavePng(shot.c_str()); done = true; }  // shot: after the update check
         g_swap->Present(1, 0);
     }
     if (g_demo) g_job.running = false;
