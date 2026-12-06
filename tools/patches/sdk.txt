@@ -1,0 +1,12 @@
+# guest patches for the SDK module (see tools/patches/subsdk0.txt for the format; "-" as target = raw C statement)
+#
+# iType (nn::fontll) common font loader behind FSS_load_font(_with_offset) / FSS_add_font(_with_offset):
+# x0 state, x1 path (null for fonts in memory), x2 data (null for fonts loaded from a path), w3 index, w4 offset,
+# w5 length, x6 name. Every font of the game's text engine is loaded here; runtime/pl.c may substitute it.
+0xf08f410 - { void font_override_ctx(Ctx *); font_override_ctx(c); }
+# result of the loader (font object, null on failure) in FSS_add_font_with_offset / FSS_load_font_with_offset
+0xf08f314 - { void font_result(uint64_t, uint64_t); font_result(c->x[0], 0xf08f314ULL); }
+0xf0909bc - { void font_result(uint64_t, uint64_t); font_result(c->x[0], 0xf0909bcULL); }
+# FSS_set_scale(state, s00, s01, s10, s11) (16.16): Dongle draws small letters in its em box, so the scale is
+# enlarged while it replaces the game fonts (runtime/pl.c font_scale_ctx)
+0xf08df10 - { void font_scale_ctx(Ctx *); font_scale_ctx(c); }

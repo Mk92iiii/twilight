@@ -1,0 +1,7 @@
+pycryptodome
+capstone
+lz4
+zstandard
+numpy
+fonttools
+unicorn

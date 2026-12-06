@@ -1,0 +1,8 @@
+# guest patches for main (format: see tools/patches/subsdk0.txt)
+#
+# functions of the game's own font engine that parse TrueType tables (they reference the 'cmap' tag): any argument
+# pointing at a font file is logged, and replaced by the font chosen in the launcher (runtime/pl.c font_probe)
+0x907db40 - { void font_probe(Ctx *, uint64_t); font_probe(c, 0x907db40ULL); }
+0x90835b0 - { void font_probe(Ctx *, uint64_t); font_probe(c, 0x90835b0ULL); }
+0xa94bf80 - { void font_probe(Ctx *, uint64_t); font_probe(c, 0xa94bf80ULL); }
+0xae621a0 - { void font_probe(Ctx *, uint64_t); font_probe(c, 0xae621a0ULL); }

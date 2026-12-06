@@ -1,0 +1,6 @@
+# guest patches applied by nxrecomp: "<pc> <target> <C condition>" -> before the instruction at pc,
+# "if (<condition>) goto <target>;" (target must be inside the same function). Absolute addresses.
+#
+# video decoder fence thread: a message whose fence pointer (msg+0x40) is null is dereferenced when the movie
+# is skipped while the decoder starts (no fence to wait for -> skip the wait, as for an "invalid fence" of -1)
+0xe677914 0xe677988 c->x[24] == 0

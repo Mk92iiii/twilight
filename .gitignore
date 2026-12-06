@@ -1,0 +1,39 @@
+# Never in the repository: the game, keys, anything extracted or recompiled from the game, personal files.
+*.nsp
+*.xci
+*.nca
+*.keys
+*.keys.txt
+romfs.cfg
+99 DLCs/
+work/
+v13/
+characters/
+graphify-out/
+frame.bgra
+launcher.ini
+Launcher.exe
+*.log
+
+# debug material (screenshots, dumps, test scripts) and build leftovers
+tools/debug/
+__pycache__/
+*.pyc
+tools/launcher/obj/
+tools/launcher/mac/
+
+# third-party material that is not redistributed or not needed to build
+tools/nvdisasm/
+tools/envytools-master/
+tools/envytools.zip
+tools/envydis_build/
+tools/envydis.sh
+tools/ref/
+tools/vulkan/*.zip
+tools/vulkan/glslang/lib/
+tools/vp9/
+
+# private notes
+PASSATION.md
+PLAN.md
+.graphifyignore
