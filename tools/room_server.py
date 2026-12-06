@@ -246,7 +246,7 @@ def lobby_post(lobby, path, body):
 
 async def announce(args):
     loop = asyncio.get_running_loop()
-    said = None
+    said, why = None, ""
     first = True
     while True:
         body = {"name": args.public, "port": args.port, "version": args.version, "recheck": first,
@@ -254,16 +254,17 @@ async def announce(args):
         try:
             r = await loop.run_in_executor(None, lobby_post, args.lobby, "/announce", body)
             state = "ok" if r.get("reachable") else "closed"
-        except Exception:
+        except Exception as e:
             state = "offline"
+            why = str(getattr(e, "reason", e))[:120]
         if state != said:
             print({"ok": "room publique : joignable depuis Internet",
                    "closed": f"room publique : port {args.port} TCP fermé, les autres ne pourront pas entrer "
                              f"(ouvre-le sur ta box, ou utilisez un VPN)",
-                   "offline": "liste des rooms injoignable, nouvel essai dans 30 s"}[state])
+                   "offline": f"liste des rooms injoignable ({why}), nouvel essai toutes les 10 s"}[state])
             said = state
-        first = False
-        await asyncio.sleep(30)
+        first = state != "ok" and state != "closed"   # until the list answered, ask it to test the port again
+        await asyncio.sleep(10 if state == "offline" else 30)
 
 
 DEFAULT_LOBBY = "https://twilight-lobby.twillight-rooms.workers.dev"
