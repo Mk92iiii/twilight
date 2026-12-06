@@ -54,6 +54,11 @@ done
 echo "@step 4 Construction du jeu"
 bash tools/build_game.sh 2>&1 | grep -E "error|built" || true
 [ -f work/build/ssbu.exe ] || fail "édition de liens"
+# 13.0.5 (v13/, same runtime and tools): its game is linked again too, or a runtime change would only reach 1.0.0
+if [ -f v13/work/exefs/modules.json ] && [ -d v13/work/build/main ]; then
+  echo "13.0.5 : construction du jeu"
+  (cd v13 && sh tools/build_game.sh 2>&1 | grep -E "error|built") || true
+fi
 echo "@progress 100"
 # DLC (optional, 3rd argument, default "99 DLCs"): decrypted add-on RomFS in work/aoc, a few hundred bytes each
 DLC="${3:-99 DLCs}"
