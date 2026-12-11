@@ -15,6 +15,7 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 #include <string.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <math.h>
 #include "kernel.h"
@@ -39,7 +40,7 @@
     X(vkCmdSetCullMode) X(vkCmdSetFrontFace) X(vkCmdSetDepthTestEnable) X(vkCmdSetDepthWriteEnable) X(vkCmdSetDepthCompareOp) \
     X(vkCmdSetStencilTestEnable) X(vkCmdSetStencilOp) \
     X(vkCreatePipelineCache) X(vkGetPipelineCacheData) \
-    X(vkCreateComputePipelines) X(vkCmdDispatch) X(vkCmdCopyBuffer)
+    X(vkCreateComputePipelines) X(vkCmdDispatch) X(vkCmdCopyBuffer)     X(vkCreateDescriptorPool) X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkResetDescriptorPool) X(vkCmdBindDescriptorSets)
 #define DECL(n) static PFN_##n n;
 static PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
 VK_GLOBAL_FUNCS(DECL) VK_INSTANCE_FUNCS(DECL) VK_DEVICE_FUNCS(DECL)
@@ -76,6 +77,44 @@ static uint32_t find_memtype(uint32_t bits, VkMemoryPropertyFlags want) {
     for (uint32_t i = 0; i < g_memprops.memoryTypeCount; i++)
         if ((bits >> i & 1) && (g_memprops.memoryTypes[i].propertyFlags & want) == want) return i;
     return UINT32_MAX;
+}
+
+/* ---------------------------------------------------------------- fragment-stage descriptor sets
+ * Vulkan allows a single push-descriptor set per pipeline layout: the vertex stage keeps push descriptors (set 0), the
+ * fragment stage uses ordinary descriptor sets (set 1), allocated from the pools of the slot being recorded and recycled
+ * when that slot's fence has been waited for. (Two push sets happened to work on AMD; on NVIDIA the two stages read
+ * each other's constant buffers and textures, and every frame came out as garbage.) */
+#define DPOOLS 64
+static VkDescriptorPool g_dpool[2][DPOOLS]; static int g_ndpool[2], g_dpcur[2];
+static VkDescriptorPool dpool_new(void) {
+    VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2048 * 8}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2048 * 16},
+                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048 * 4}};
+    VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    ci.maxSets = 2048; ci.poolSizeCount = 3; ci.pPoolSizes = ps;
+    VkDescriptorPool p = VK_NULL_HANDLE;
+    VKCHECK(vkCreateDescriptorPool(g_dev, &ci, NULL, &p));
+    return p;
+}
+static VkDescriptorSet dset_alloc(VkDescriptorSetLayout dsl) {
+    int s = g_slot;
+    for (;;) {
+        if (g_dpcur[s] >= g_ndpool[s]) {
+            if (g_ndpool[s] >= DPOOLS) { static int n; if (++n <= 4) klog("vk: descriptor pools full"); return VK_NULL_HANDLE; }
+            if (!(g_dpool[s][g_ndpool[s]] = dpool_new())) return VK_NULL_HANDLE;
+            g_ndpool[s]++;
+        }
+        VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = g_dpool[s][g_dpcur[s]]; ai.descriptorSetCount = 1; ai.pSetLayouts = &dsl;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        VkResult r = vkAllocateDescriptorSets(g_dev, &ai, &set);
+        if (r == VK_SUCCESS) return set;
+        if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) { klog("vk: vkAllocateDescriptorSets failed (%d)", r); return VK_NULL_HANDLE; }
+        g_dpcur[s]++;
+    }
+}
+static void dpool_reset(int s) {
+    for (int i = 0; i < g_ndpool[s]; i++) vkResetDescriptorPool(g_dev, g_dpool[s][i], 0);
+    g_dpcur[s] = 0;
 }
 
 /* ---------------------------------------------------------------- stream buffer (host visible ring, reset on wait) */
@@ -155,6 +194,7 @@ static void slot_wait(int k) {
     g_prof_wait += prof_now() - t0_;
     VKCHECK(vkResetFences(g_dev, 1, &g_fences[k]));
     VKCHECK(vkResetCommandBuffer(g_cmds[k], 0));
+    dpool_reset(k);
     g_inflight[k] = 0;
 }
 /* everything submitted and finished: the stream buffer and dead resources can be reused */
@@ -516,7 +556,8 @@ static ShaderBin *shader_get(uint64_t hash, int stage) {
     for (int i = 0; i < s->ntex; i++) b[nb++] = (VkDescriptorSetLayoutBinding){(uint32_t)s->tex[i].binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, st, NULL};
     for (int i = 0; i < s->nsb; i++) b[nb++] = (VkDescriptorSetLayoutBinding){(uint32_t)s->sb[i].binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, st, NULL};
     VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; li.bindingCount = nb; li.pBindings = b;
+    li.flags = stage == 5 ? 0 : VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;   /* fragment: ordinary set (see dset_alloc) */
+    li.bindingCount = nb; li.pBindings = b;
     VKCHECK(vkCreateDescriptorSetLayout(g_dev, &li, NULL, &s->dsl));
     s->ok = 1;
     return s;
@@ -529,7 +570,6 @@ static ShaderBin *fs_get(uint64_t hash) {
     if (hash) return shader_get(hash, 5);
     if (!g_null_fs.ok) {
         VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
         VKCHECK(vkCreateDescriptorSetLayout(g_dev, &li, NULL, &g_null_fs.dsl));
         g_null_fs.stage = 5; g_null_fs.ok = 1;
     }
@@ -1167,6 +1207,16 @@ static int vk_init(void) {
     for (uint32_t i = 0; i < n; i++) {   /* prefer a discrete GPU */
         VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(pd[i], &p);
         if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) { g_phys = pd[i]; break; }
+    }
+    {   /* SSBU_GPU=<text>: use the GPU whose name contains that text (case-insensitive), e.g. "amd" or "nvidia" */
+        const char *want = getenv("SSBU_GPU");
+        for (uint32_t i = 0; want && *want && i < n; i++) {
+            VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(pd[i], &p);
+            char a[256], w[64]; size_t k;
+            for (k = 0; p.deviceName[k] && k < sizeof a - 1; k++) a[k] = (char)tolower((unsigned char)p.deviceName[k]); a[k] = 0;
+            for (k = 0; want[k] && k < sizeof w - 1; k++) w[k] = (char)tolower((unsigned char)want[k]); w[k] = 0;
+            if (strstr(a, w)) { g_phys = pd[i]; break; }
+        }
     }
     VkPhysicalDeviceProperties props; vkGetPhysicalDeviceProperties(g_phys, &props);
     klog("vk: using %s (Vulkan %u.%u)", props.deviceName, VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion));
@@ -1827,7 +1877,15 @@ void vk_draw(const GpuDraw *d) {
             w[nw].dstBinding = sb->sb[i].binding; w[nw].descriptorCount = 1; w[nw].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             w[nw].pBufferInfo = &sb_info[s][i]; nw++;
         }
-        if (nw) vkCmdPushDescriptorSetKHR(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, prog->layout, s, nw, w);
+        if (nw && s == 0) vkCmdPushDescriptorSetKHR(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, prog->layout, 0, nw, w);
+        else if (nw) {   /* fragment stage: ordinary descriptor set 1 */
+            VkDescriptorSet set = dset_alloc(sb->dsl);
+            if (set) {
+                for (int i = 0; i < nw; i++) w[i].dstSet = set;
+                vkUpdateDescriptorSets(g_dev, (uint32_t)nw, w, 0, NULL);
+                vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, prog->layout, 1, 1, &set, 0, NULL);
+            }
+        }
     }
     uint32_t first_instance = reg[M3D_FirstInstance] + d->instance;
     int64_t ts7 = prof_now(); g_prof_sec[7] += ts7 - ts6;   /* descriptors */
